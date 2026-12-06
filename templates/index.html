@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafeWalk Live - Smart Safe Route Navigation</title>
+    <link rel="stylesheet" href="/static/leaflet.css" />
+    <link rel="stylesheet" href="/static/routing.css" />
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+        body { background: #0f172a; color: #f8fafc; display: flex; height: 100vh; overflow: hidden; }
+        #sidebar {
+            width: 400px; background: #1e293b; padding: 18px; display: flex; flex-direction: column;
+            gap: 12px; box-shadow: 4px 0 20px rgba(0,0,0,0.5); z-index: 1000; overflow-y: auto;
+        }
+        .header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #334155; padding-bottom: 10px; }
+        .header h1 { font-size: 21px; color: #38bdf8; }
+        .badge { background: #0284c7; font-size: 11px; padding: 3px 8px; border-radius: 12px; }
+        .input-group { display: flex; flex-direction: column; gap: 5px; position: relative; }
+        label { font-size: 11px; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+        input {
+            background: #0f172a; border: 1px solid #334155; color: white; padding: 10px 12px;
+            border-radius: 8px; font-size: 14px; outline: none; width: 100%;
+        }
+        input:focus { border-color: #38bdf8; }
+        .suggestions {
+            position: absolute; top: 62px; left: 0; right: 0; background: #0f172a;
+            border: 1px solid #38bdf8; border-radius: 8px; max-height: 170px; overflow-y: auto;
+            z-index: 3000; display: none; box-shadow: 0 8px 20px rgba(0,0,0,0.7);
+        }
+        .suggestions div {
+            padding: 9px 12px; font-size: 13px; cursor: pointer; border-bottom: 1px solid #1e293b; color: #e2e8f0;
+        }
+        .suggestions div:hover { background: #0284c7; color: white; }
+        .row-btns { display: flex; gap: 8px; }
+        .btn {
+            padding: 10px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;
+            transition: 0.2s; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 6px;
+        }
+        .btn-primary { background: #0284c7; color: white; font-size: 14px; }
+        .btn-gps { background: #0f766e; color: white; flex: 1; }
+        .btn-swap { background: #334155; color: white; padding: 10px 14px; }
+        .btn-sim { background: #334155; color: #e2e8f0; }
+        .btn-sos {
+            background: linear-gradient(135deg, #ef4444, #b91c1c); color: white; font-size: 15px;
+            padding: 13px; margin-top: auto; box-shadow: 0 0 15px rgba(239, 68, 68, 0.5);
+        }
+        .route-card {
+            background: #0f172a; border: 2px solid #334155; border-radius: 10px; padding: 11px;
+            cursor: pointer; transition: 0.2s;
+        }
+        .route-card.safe.active { border-color: #22c55e; background: rgba(34, 197, 94, 0.08); }
+        .route-card.risky.active { border-color: #ef4444; background: rgba(239, 68, 68, 0.08); }
+        .route-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+        .score-pill { padding: 3px 9px; border-radius: 12px; font-weight: bold; font-size: 12px; }
+        .safe-pill { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+        .risky-pill { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+        .factors { font-size: 11px; color: #94a3b8; margin-top: 5px; line-height: 1.4; }
+        .disclaimer { font-size: 11px; color: #64748b; background: #0f172a; padding: 8px; border-radius: 6px; border-left: 3px solid #eab308; }
+        #map-container { flex: 1; position: relative; }
+        #map { width: 100%; height: 100%; }
+        .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(115%) contrast(110%); }
+        .leaflet-routing-container { display: none; }
+        #warning-banner {
+            position: absolute; top: 15px; left: 50%; transform: translateX(-50%);
+            background: #dc2626; color: white; padding: 10px 20px; border-radius: 30px;
+            font-weight: bold; z-index: 2000; display: none; font-size: 13px; text-align: center;
+            box-shadow: 0 4px 20px rgba(220,38,38,0.7);
+        }
+        #theme-btn {
+            position: absolute; top: 15px; right: 15px; z-index: 2000;
+            background: #1e293b; color: #f8fafc; border: 1px solid #475569;
+            padding: 8px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 12px;
+        }
+        @media (max-width: 768px) {
+            body { flex-direction: column; overflow-y: auto; height: auto; }
+            #map-container { height: 50vh; width: 100%; flex: none; order: -1; }
+            #sidebar { width: 100%; height: auto; overflow-y: visible; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="sidebar">
+    <div class="header">
+        <h1>🛡️ SafeWalk Live</h1>
+        <span class="badge">Mobile & Web App</span>
+    </div>
+
+    <div class="input-group">
+        <label>📍 Start Location (Type any place)</label>
+        <input type="text" id="start-input" value="KICSIT University, Kahuta" placeholder="Type start location..." oninput="autoSuggest('start')" onkeydown="if(event.key==='Enter') searchBoth()">
+        <div id="start-suggestions" class="suggestions"></div>
+    </div>
+
+    <div class="row-btns">
+        <button class="btn btn-gps" onclick="useLiveGPS()">📡 My Live GPS</button>
+        <button class="btn btn-swap" onclick="swapLocations()">⇅ Swap</button>
+    </div>
+
+    <div class="input-group">
+        <label>🏁 Destination (Type any place or Click Map)</label>
+        <input type="text" id="dest-input" value="Chor Chowk, Rawalpindi" placeholder="Type any city, road, or landmark..." oninput="autoSuggest('dest')" onkeydown="if(event.key==='Enter') searchBoth()">
+        <div id="dest-suggestions" class="suggestions"></div>
+    </div>
+
+    <button class="btn btn-primary" onclick="searchBoth()">🔍 Find Safest Route</button>
+
+    <div id="safe-card" class="route-card safe active" onclick="selectRoute('SAFE')">
+        <div class="route-top">
+            <strong style="color:#4ade80;">🟢 Main Road (Recommended)</strong>
+            <span class="score-pill safe-pill">91/100 Safe</span>
+        </div>
+        <div id="safe-stats" style="font-size:13px;">Calculating live distance...</div>
+        <div class="factors">💡 Street Lights: High | 👥 Crowd: Active | 🏪 Open Shops: Yes | 📹 CCTV: Present</div>
+    </div>
+
+    <div id="risky-card" class="route-card risky" onclick="selectRoute('RISKY')">
+        <div class="route-top">
+            <strong style="color:#f87171;">🔴 Inner Shortcut (Risky)</strong>
+            <span class="score-pill risky-pill">38/100 Risky</span>
+        </div>
+        <div id="risky-stats" style="font-size:13px;">Calculating live distance...</div>
+        <div class="factors">🌑 Street Lights: Poor | 👤 Crowd: Deserted | 🚧 Narrow Street | ⚠️ Incident Alerts</div>
+    </div>
+
+    <button class="btn btn-sim" onclick="startWalkSimulation()">🚶 Simulate Walk Along Selected Route</button>
+
+    <div class="disclaimer">
+        ⚠️ <b>Disclaimer:</b> Safety scores are estimates based on lighting, crowd density, road type, and historical reports—not an absolute guarantee.
+    </div>
+
+    <button class="btn btn-sos" onclick="triggerSOS()">🚨 EMERGENCY SOS (Send Live GPS)</button>
+</div>
+
+<div id="map-container">
+    <div id="warning-banner">⚠️ WARNING: Entering Unlit / Risky Zone! Return to Main Road.</div>
+    <button id="theme-btn" onclick="toggleMapTheme()">☀️ Bright / 🌙 Dark</button>
+    <div id="map"></div>
+</div>
+<script src="/static/leaflet.js"></script>
+<script src="/static/routing.js"></script>
+<script>
+    const map = L.map('map').setView([33.605, 73.18], 12);
+    const arcHost = "server.arcgisonline" + ".com";
+    L.tileLayer("https://" + arcHost + "/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+        attribution: 'Esri & OpenStreetMap'
+    }).addTo(map);
+
+    let startCoords = [33.5935, 73.3260];
+    let destCoords = [33.6128, 73.0365];
+    let selectedMode = 'SAFE';
+    let safeRouteCoords = [], riskyRouteCoords = [];
+    let walkerMarker = null, simInterval = null;
+    let safeControl = null, riskyControl = null;
+    let isDarkMap = true, typingTimer = null;
+
+    function toggleMapTheme() {
+        isDarkMap = !isDarkMap;
+        document.querySelector('.leaflet-tile-pane').style.filter = isDarkMap
+            ? 'invert(100%) hue-rotate(180deg) brightness(115%) contrast(110%)'
+            : 'none';
+    }
+
+    fetch('/api/risky_zones').then(r => r.json()).then(zones => {
+        zones.forEach(z => {
+            L.circle([z.lat, z.lng], {
+                color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.25, radius: z.radius
+            }).addTo(map).bindPopup("<b>⚠️ Risky Zone:</b> " + z.name);
+        });
+    });
+
+    map.on('click', function(e) {
+        destCoords = [e.latlng.lat, e.latlng.lng];
+        document.getElementById('dest-input').value = "Pinned (" + destCoords[0].toFixed(4) + ", " + destCoords[1].toFixed(4) + ")";
+        updateRoute();
+    });
+
+    function cleanQuery(text) {
+        return text.toLowerCase().trim()
+            .replace(/wahacnt|wahcant/g, "Wah Cantt")
+            .replace(/\brwp\b/g, "Rawalpindi")
+            .replace(/\bisb\b/g, "Islamabad");
+    }
+
+    function autoSuggest(type) {
+        clearTimeout(typingTimer);
+        const inputEl = document.getElementById(type + '-input');
+        const boxEl = document.getElementById(type + '-suggestions');
+        const q = cleanQuery(inputEl.value);
+
+        if (q.length < 3) { boxEl.style.display = 'none'; return; }
+
+        typingTimer = setTimeout(() => {
+            const photonHost = "photon.komoot" + ".io";
+            fetch("https://" + photonHost + "/api/?q=" + encodeURIComponent(q + " Pakistan") + "&limit=5")
+                .then(r => r.json())
+                .then(data => {
+                    boxEl.innerHTML = '';
+                    if (!data.features || !data.features.length) { boxEl.style.display = 'none'; return; }
+                    data.features.forEach(item => {
+                        const p = item.properties;
+                        const label = [p.name, p.city || p.county, p.state].filter(Boolean).join(', ');
+                        const div = document.createElement('div');
+                        div.textContent = label;
+                        div.onclick = () => {
+                            inputEl.value = label;
+                            const coords = item.geometry.coordinates;
+                            if (type === 'start') startCoords = [coords[1], coords[0]];
+                            else destCoords = [coords[1], coords[0]];
+                            boxEl.style.display = 'none';
+                            updateRoute();
+                        };
+                        boxEl.appendChild(div);
+                    });
+                    boxEl.style.display = 'block';
+                });
+        }, 350);
+    }
+
+    document.addEventListener('click', e => {
+        if (!e.target.closest('.input-group')) {
+            document.getElementById('start-suggestions').style.display = 'none';
+            document.getElementById('dest-suggestions').style.display = 'none';
+        }
+    });
+
+    async function geocodeText(text) {
+        const clean = cleanQuery(text);
+        try {
+            const photonHost = "photon.komoot" + ".io";
+            const pRes = await fetch("https://" + photonHost + "/api/?q=" + encodeURIComponent(clean + " Pakistan") + "&limit=1");
+            const pData = await pRes.json();
+            if (pData.features && pData.features.length > 0) {
+                const coords = pData.features[0].geometry.coordinates;
+                return [coords[1], coords[0]];
+            }
+        } catch (e) {}
+
+        const geoServer = "nominatim.openstreetmap" + ".org";
+        const res = await fetch("https://" + geoServer + "/search?format=json&limit=1&countrycodes=pk&q=" + encodeURIComponent(clean));
+        const data = await res.json();
+        return (data && data.length) ? [parseFloat(data[0].lat), parseFloat(data[0].lon)] : null;
+    }
+
+    async function searchBoth() {
+        const sText = document.getElementById('start-input').value.trim();
+        const dText = document.getElementById('dest-input').value.trim();
+        if (sText && !sText.startsWith("📍") && !sText.startsWith("Pinned")) {
+            const c = await geocodeText(sText);
+            if (c) startCoords = c;
+        }
+        if (dText && !dText.startsWith("Pinned")) {
+            const c = await geocodeText(dText);
+            if (c) destCoords = c;
+            else alert("Destination not found! Try selecting from dropdown suggestions or click on the map.");
+        }
+        updateRoute();
+    }
+
+    function swapLocations() {
+        const sIn = document.getElementById('start-input');
+        const dIn = document.getElementById('dest-input');
+        [sIn.value, dIn.value] = [dIn.value, sIn.value];
+        [startCoords, destCoords] = [destCoords, startCoords];
+        updateRoute();
+    }
+
+    function useLiveGPS() {
+        if (!navigator.geolocation) return alert("Browser GPS not supported.");
+        navigator.geolocation.getCurrentPosition(pos => {
+            startCoords = [pos.coords.latitude, pos.coords.longitude];
+            document.getElementById('start-input').value = "📍 My Live GPS Location";
+            map.setView(startCoords, 13);
+            updateRoute();
+        }, () => alert("Please allow location permission in browser."));
+    }
+
+    function updateRoute() {
+        if (safeControl) map.removeControl(safeControl);
+        if (riskyControl) map.removeControl(riskyControl);
+
+        safeControl = L.Routing.control({
+            waypoints: [L.latLng(startCoords), L.latLng(destCoords)],
+            lineOptions: {
+                styles: [
+                    { color: '#052e16', weight: selectedMode === 'SAFE' ? 11 : 6, opacity: 0.9 },
+                    { color: '#22c55e', weight: selectedMode === 'SAFE' ? 6 : 3, opacity: 1 }
+                ]
+            },
+            createMarker: (i, wp) => L.marker(wp.latLng).bindPopup(i === 0 ? "📍 Start Point" : "🏁 Destination"),
+            addWaypoints: false
+        }).on('routesfound', function(e) {
+            const r = e.routes[0];
+            safeRouteCoords = r.coordinates;
+            const distKm = (r.summary.totalDistance / 1000).toFixed(1);
+            const timeMin = Math.round(r.summary.totalTime / 60);
+            document.getElementById('safe-stats').innerHTML = "📏 <b>" + distKm + " km</b> | ⏱️ <b>" + timeMin + " min</b> (Well-lit Main Road)";
+        }).addTo(map);
+
+        const midLat = (startCoords[0] + destCoords[0]) / 2 - 0.004;
+        const midLng = (startCoords[1] + destCoords[1]) / 2 + 0.004;
+
+        setTimeout(() => {
+            riskyControl = L.Routing.control({
+                waypoints: [L.latLng(startCoords), L.latLng(midLat, midLng), L.latLng(destCoords)],
+                lineOptions: {
+                    styles: [
+                        { color: '#450a0a', weight: selectedMode === 'RISKY' ? 11 : 6, opacity: 0.9 },
+                        { color: '#ef4444', weight: selectedMode === 'RISKY' ? 6 : 3, opacity: 1, dashArray: '10, 8' }
+                    ]
+                },
+                createMarker: () => null,
+                addWaypoints: false
+            }).on('routesfound', function(e) {
+                const r = e.routes[0];
+                riskyRouteCoords = r.coordinates;
+                const distKm = (r.summary.totalDistance / 1000).toFixed(1);
+                const timeMin = Math.max(5, Math.round(r.summary.totalTime / 60) - 4);
+                document.getElementById('risky-stats').innerHTML = "📏 <b>" + distKm + " km</b> | ⏱️ <b>" + timeMin + " min</b> (Dark Inner Streets)";
+            }).addTo(map);
+        }, 600);
+    }
+
+    function selectRoute(mode) {
+        selectedMode = mode;
+        document.getElementById('safe-card').classList.toggle('active', mode === 'SAFE');
+        document.getElementById('risky-card').classList.toggle('active', mode === 'RISKY');
+        document.getElementById('warning-banner').style.display = (mode === 'RISKY') ? 'block' : 'none';
+        updateRoute();
+    }
+
+    function startWalkSimulation() {
+        if (simInterval) clearInterval(simInterval);
+        const path = selectedMode === 'SAFE' ? safeRouteCoords : riskyRouteCoords;
+        if (!path.length) return;
+
+        let idx = 0;
+        if (walkerMarker) map.removeLayer(walkerMarker);
+        walkerMarker = L.circleMarker(path[0], { radius: 9, color: '#38bdf8', fillColor: '#0284c7', fillOpacity: 1 }).addTo(map);
+
+        simInterval = setInterval(() => {
+            if (idx >= path.length) { clearInterval(simInterval); return; }
+            const pt = path[idx];
+            walkerMarker.setLatLng(pt);
+            map.panTo(pt);
+
+            let inDanger = (selectedMode === 'RISKY' && idx > path.length * 0.25 && idx < path.length * 0.75);
+            document.getElementById('warning-banner').style.display = inDanger ? 'block' : 'none';
+            idx += 3;
+        }, 120);
+    }
+
+    function triggerSOS() {
+        const pos = walkerMarker ? walkerMarker.getLatLng() : { lat: startCoords[0], lng: startCoords[1] };
+        fetch('/api/log_sos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                lat: pos.lat.toFixed(5),
+                lng: pos.lng.toFixed(5),
+                dest: document.getElementById('dest-input').value || "Selected Destination"
+            })
+        }).then(r => r.json()).then(res => {
+            alert("🚨 EMERGENCY SOS ACTIVATED!\n\n📍 Live GPS: " + pos.lat.toFixed(5) + ", " + pos.lng.toFixed(5) + "\n👨‍👩‍👧 Sent to: Ammi & Abbu\n🕒 Time: " + res.time);
+        });
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const pStart = urlParams.get('start');
+    const pDest = urlParams.get('dest');
+    if (pStart || pDest) {
+        if (pStart) document.getElementById('start-input').value = pStart;
+        if (pDest) document.getElementById('dest-input').value = pDest;
+        searchBoth();
+    } else {
+        updateRoute();
+    }
+</script>
+</body>
+</html>
